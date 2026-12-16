@@ -313,7 +313,9 @@ pub(crate) fn relocate(host: &crate::host::Host, old: &ID3D12Resource) -> Option
 /// (LarpCity PR #5691: heap compaction.)
 pub(crate) fn compaction_wanted(heaps: u64, taken: u64, block: u64, card_over: bool) -> bool {
     let free = heaps.saturating_sub(taken);
-    block != 0 && free >= block * COMPACT_SLACK_BLOCKS && (card_over || free * 4 >= heaps)
+    // Wake background compaction at 1/6 free (~16.7%) instead of 1/4 (25%) on 32 MiB (<10 GiB) pools.
+    let ratio = if block <= BLOCK_COMPACT { 6 } else { 4 };
+    block != 0 && free >= block * COMPACT_SLACK_BLOCKS && (card_over || free * ratio >= heaps)
 }
 
 /// [`compaction_wanted`]'s free space, in heaps. (LarpCity PR #5691.)
@@ -535,5 +537,12 @@ mod tests {
         assert_eq!(select_block_size(Some("auto"), None), BLOCK);
         assert_eq!(select_block_size(Some("7"), small), BLOCK_COMPACT);
         assert_eq!(select_block_size(Some("257"), roomy), BLOCK_STREAMING);
+    }
+
+    #[test]
+    fn compact_blocks_wake_compaction_at_one_sixth_slack() {
+        assert!(!compaction_wanted(40 * BLOCK_COMPACT, 37 * BLOCK_COMPACT, BLOCK_COMPACT, false));
+        assert!(compaction_wanted(40 * BLOCK_COMPACT, 33 * BLOCK_COMPACT, BLOCK_COMPACT, false));
+        assert!(!compaction_wanted(40 * BLOCK, 33 * BLOCK, BLOCK, false));
     }
 }
