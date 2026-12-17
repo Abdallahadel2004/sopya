@@ -1983,6 +1983,11 @@ pub(crate) fn effective_frame_threads() -> usize {
     }
 }
 
+/// Whether title/frame threads are pinned to a fast-core subset (e.g. Intel P-cores).
+pub(crate) fn has_bound_frame_threads() -> bool {
+    FRAME_THREADS.load(Ordering::Relaxed) > 0
+}
+
 /// Binds (`ecores_only = true`) or unbinds (`false`) the current background
 /// worker thread onto non-frame cores (E-cores on Intel hybrid CPUs).
 pub(crate) fn background_thread(ecores_only: bool) {

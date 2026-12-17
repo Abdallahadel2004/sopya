@@ -1713,12 +1713,20 @@ thread_local! {
     static TRANSLATOR: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
+fn parse_fast_cores(asked: Option<&str>, hybrid_bound: bool) -> bool {
+    match asked.map(str::trim) {
+        Some("0" | "all" | "off" | "false" | "no" | "ALL" | "OFF" | "FALSE" | "NO") => false,
+        Some("1" | "fast" | "pcores" | "true" | "on" | "FAST" | "PCORES" | "TRUE" | "ON") => true,
+        _ => hybrid_bound,
+    }
+}
+
 fn fast_cores_enabled() -> bool {
     static ENABLED: OnceLock<bool> = OnceLock::new();
     *ENABLED.get_or_init(|| {
-        matches!(
-            std::env::var("LARP_THIN_CORES").ok().as_deref().map(str::trim),
-            Some("1" | "fast" | "pcores" | "FAST" | "PCORES")
+        parse_fast_cores(
+            std::env::var("LARP_THIN_CORES").ok().as_deref(),
+            crate::host::has_bound_frame_threads(),
         )
     })
 }
@@ -3217,6 +3225,17 @@ mod scheduler_tests {
             assert!(mode.disable_throttling());
             assert_eq!(mode.label(), "normal-unthrottled");
         }
+    }
+
+    #[test]
+    fn fast_cores_defaults_to_bound_hybrid_pool_and_honors_overrides() {
+        assert!(!parse_fast_cores(None, false));
+        assert!(parse_fast_cores(None, true));
+        assert!(parse_fast_cores(Some("auto"), true));
+        assert!(!parse_fast_cores(Some(" all "), true));
+        assert!(!parse_fast_cores(Some("0"), true));
+        assert!(parse_fast_cores(Some("pcores"), false));
+        assert!(parse_fast_cores(Some("1"), false));
     }
 
     #[test]

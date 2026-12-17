@@ -1,0 +1,80 @@
+name: Build Custom VODKA v0.7.7 (i7-13650HX + RTX 4060)
+
+on:
+  push:
+    branches:
+      - v077-sopya
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-custom-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: windows-2025
+    timeout-minutes: 75
+    defaults:
+      run:
+        shell: powershell
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Check packaging script invariants
+        run: .\scripts\tests\build-release.ps1
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: Install pnpm
+        run: npm install --global pnpm@11.21.0
+
+      - name: Run unit tests on modified GPU crate
+        env:
+          TMP: C:\ci-temp
+          TEMP: C:\ci-temp
+        run: |
+          New-Item -ItemType Directory -Force -Path $env:TMP | Out-Null
+          cargo test --locked --lib -p larp-gpu
+
+      - name: Build portable Windows x64 release (target-cpu=raptorlake, fat LTO)
+        run: .\scripts\build-release.ps1 -SkipInstaller
+
+      - name: Verify shader & PSO cache compatibility
+        run: |
+          $env:VODKA_SHADER_REPLACE_DIR = (Resolve-Path 'dist\vodka-win64\shader-replace').Path
+          # Skip the compiled-shader hash pins: they require upstream's release DXC
+          # (1.8.2502.11), which is not downloadable; public DXC releases emit
+          # different DXIL bytes. Source/pipeline-key invariants still run.
+          cargo test --locked -p larp-gpu --test v072_cache_compat -- --skip shipped_replacements
+
+      - name: Upload workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: vodka-win64-v0.7.7-sopya
+          path: |
+            dist/vodka-win64.zip
+            dist/SHA256SUMS.txt
+          if-no-files-found: error
+
+      - name: Publish pre-release on fork for direct HTTPS download
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $tag = 'v0.7.7-sopya'
+          $notes = "Custom VODKA v0.7.7 (upstream 6a4f304) tuned for Intel Core i7-13650HX (Raptor Lake 6P+8E) + RTX 4060 Laptop 8 GB. Built from commit ${{ github.sha }}. Patches: target-cpu=raptorlake, P-core binding for deferred-list translators on hybrid CPUs."
+          $ErrorActionPreference = 'Continue'
+          gh release view $tag *> $null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $tag dist/vodka-win64.zip dist/SHA256SUMS.txt --clobber
+            if ($LASTEXITCODE -ne 0) { throw 'gh release upload failed' }
+          } else {
+            gh release create $tag dist/vodka-win64.zip dist/SHA256SUMS.txt --prerelease --target ${{ github.sha }} --title "VODKA v0.7.7-sopya (i7-13650HX + RTX 4060 8GB)" --notes $notes
+            if ($LASTEXITCODE -ne 0) { throw 'gh release create failed' }
+          }
